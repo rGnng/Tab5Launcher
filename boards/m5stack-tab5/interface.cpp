@@ -181,9 +181,7 @@ void _setup_gpio() {
     -D FM=6
     -D FG=9
     */
-    _fp = 3;
-    _fm = 4;
-    _fg = 6;
+    _fp = _fm = _fg = 4;
 
     M5.begin();
     M5.Display.setFont(&lgfx::fonts::Font0);

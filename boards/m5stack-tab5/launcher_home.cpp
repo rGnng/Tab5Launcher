@@ -23,6 +23,7 @@ constexpr uint16_t gray(unsigned v) { return ((v >> 3) << 11) | ((v >> 2) << 5) 
 constexpr uint16_t black = gray(0), panel = gray(21), rule = gray(52), text = gray(242);
 constexpr uint16_t muted = gray(170), accent = gray(218), off = gray(133);
 constexpr int left = 64, right = 1216, rowHeight = 107;
+constexpr int textScale = 4, textHeight = 8 * textScale, glyphWidth = 6 * textScale;
 constexpr char settingsNamespace[] = "tab5ui";
 constexpr char defaultKey[] = "default_app";
 
@@ -59,13 +60,13 @@ bool keyboard = false;
 constexpr int appPageSize = 3;
 constexpr int filePageSize = 4;
 
-void label(const String &value, int x, int y, int size, uint16_t color, int width = 0) {
+void label(const String &value, int x, int y, uint16_t color, int width = 0) {
     tft->setTextFont(1);
-    tft->setTextSize(size);
+    tft->setTextSize(textScale);
     tft->setTextColor(color);
     String fitting = value;
-    if (width > 0 && fitting.length() > static_cast<unsigned>(width / (6 * size))) {
-        const int length = width / (6 * size);
+    if (width > 0 && fitting.length() > static_cast<unsigned>(width / glyphWidth)) {
+        const int length = width / glyphWidth;
         fitting = fitting.substring(0, std::max(0, length - 3)) + "...";
     }
     tft->drawString(fitting, x, y, 1);
@@ -83,10 +84,9 @@ void buttonFace(Rect r, const String &name, bool highlighted, bool selected, boo
     box(r, fill, selected ? text : rule);
     if (selected) tft->drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, text);
     tft->setTextFont(1);
-    const int font = int(name.length()) * 24 > r.w - 16 ? 3 : 4;
-    tft->setTextSize(font);
+    tft->setTextSize(textScale);
     tft->setTextColor(highlighted ? black : enabled ? text : gray(94));
-    tft->drawCentreString(name, r.x + r.w / 2, r.y + (r.h - font * 8) / 2, 1);
+    tft->drawCentreString(name, r.x + r.w / 2, r.y + (r.h - textHeight) / 2, 1);
 }
 
 void button(
@@ -120,17 +120,17 @@ bool refreshApps() {
 
 void drawStatus() {
     if (keyboard) {
-        tft->drawRect(943, 32, 45, 29, accent);
+        tft->drawRect(915, 32, 45, 29, accent);
         for (int y = 40; y <= 47; y += 7)
-            for (int x = 949; x <= 978; x += 6) tft->fillRect(x, y, 4, 3, accent);
-        tft->fillRect(956, 54, 19, 2, accent);
+            for (int x = 921; x <= 950; x += 6) tft->fillRect(x, y, 4, 3, accent);
+        tft->fillRect(928, 54, 19, 2, accent);
     }
     const auto color = sdcardMounted ? accent : off;
-    tft->fillRect(1008, 28, 21, 39, color);
-    tft->fillTriangle(1029, 28, 1040, 39, 1029, 39, color);
-    tft->fillRect(1029, 39, 11, 28, color);
-    for (int x = 1014; x < 1027; x += 5) tft->fillRect(x, 33, 2, 13, black);
-    if (!sdcardMounted) label("?", 1049, 36, 3, off);
+    tft->fillRect(982, 28, 21, 39, color);
+    tft->fillTriangle(1003, 28, 1014, 39, 1003, 39, color);
+    tft->fillRect(1003, 39, 11, 28, color);
+    for (int x = 988; x < 1001; x += 5) tft->fillRect(x, 33, 2, 13, black);
+    if (!sdcardMounted) label("?", 1026, 33, off);
 }
 
 String launchText(const App &app) {
@@ -138,16 +138,16 @@ String launchText(const App &app) {
 }
 
 void header() {
-    label("Tab5Launcher", left, 26, 5, text);
+    label("Tab5Launcher", left, 26, text);
     tft->drawFastHLine(0, 94, 1280, rule);
     drawStatus();
-    button({1094, 10, 122, 73}, "Tools", Action::Tools);
+    button({1068, 10, 148, 73}, "Tools", Action::Tools);
 }
 
 void drawStorage(int y) {
     box({left, y, right - left, 114}, panel);
-    label("Internal flash", left + 20, y + 12, 4, text);
-    label(mib(flashBytes), right - 210, y + 16, 3, muted);
+    label("Internal flash", left + 20, y + 12, text);
+    label(mib(flashBytes), right - 242, y + 12, muted, 224);
     constexpr int length = 1108;
     const int systemWidth = flashBytes ? (uint64_t(length) * systemBytes / flashBytes) : 0;
     const int occupied = flashBytes ? (uint64_t(length) * appBytes / flashBytes) : 0;
@@ -155,18 +155,13 @@ void drawStorage(int y) {
     tft->fillRect(left + 20, y + 56, systemWidth, 10, off);
     tft->fillRect(left + 20 + systemWidth, y + 56, occupied, 10, accent);
     const uint32_t free = flashBytes >= systemBytes + appBytes ? flashBytes - systemBytes - appBytes : 0;
-    label(
-        "System " + mib(systemBytes) + "   Apps " + mib(appBytes) + "   Free " + mib(free),
-        left + 20,
-        y + 78,
-        3,
-        muted,
-        length
-    );
+    label("System " + mib(systemBytes), left + 20, y + 78, muted, 382);
+    label("Apps " + mib(appBytes), left + 406, y + 78, muted, 344);
+    label("Free " + mib(free), left + 758, y + 78, muted, 376);
 }
 
 void drawHome() {
-    label("Installed apps", left, 144, 6, text);
+    label("Installed apps", left, 144, text);
     button({907, 114, 309, 84}, "+ Install SD", Action::Sd, 0, false, sdcardMounted);
     const int start = appPage * appPageSize;
     const int end = std::min(start + appPageSize, int(apps.size()));
@@ -175,14 +170,14 @@ void drawHome() {
         const int y = 214 + (i - start) * rowHeight;
         const bool active = app.data.label == autoApp;
         box({left, y, right - left, 98}, panel);
-        label(app.data.name, 84, y + 15, 5, text, 475);
-        label("Slot " + String(app.slot) + "  " + mib(app.size), 86, y + 58, 3, muted, 470);
+        label(app.data.name, 84, y + 15, text, 475);
+        label("Slot " + String(app.slot) + "  " + mib(app.size), 86, y + 58, muted, 470);
         button({575, y + 8, 247, 82}, "Auto-boot", Action::Auto, i);
-        tft->fillCircle(598, y + 49, 6, active ? accent : off);
+        tft->fillRect(583, y + 46, 6, 6, active ? accent : off);
         button({834, y + 8, 160, 82}, "Remove", Action::Remove, i);
-        button({1006, y + 8, 195, 82}, launchText(app), Action::Launch, i, active);
+        button({1006, y + 8, 200, 82}, launchText(app), Action::Launch, i, active);
     }
-    if (apps.empty()) label("No apps installed", 84, 254, 4, muted);
+    if (apps.empty()) label("No apps installed", 84, 254, muted);
     if (apps.size() > appPageSize) {
         if (appPage > 0) button({left, 551, 153, 76}, "Prev", Action::Previous);
         if (end < int(apps.size())) button({right - 153, 551, 153, 76}, "Next", Action::Next);
@@ -191,9 +186,9 @@ void drawHome() {
 }
 
 void drawFiles() {
-    button({left, 110, 151, 74}, "< Back", Action::Back);
-    label("Install from SD", left + 181, 126, 6, text);
-    label(directory, left, 200, 3, muted, 1140);
+    button({left, 110, 164, 74}, "< Back", Action::Back);
+    label("Install from SD", left + 181, 126, text);
+    label(directory, left, 200, muted, 1140);
     const int start = filePage * filePageSize;
     const int end = std::min(start + filePageSize, int(files.size()));
     for (int i = start; i < end; ++i) {
@@ -201,21 +196,21 @@ void drawFiles() {
         const bool selected = focus == int(buttons.size());
         buttons.push_back({r, Action::File, i});
         box(r, panel, selected ? text : rule);
-        label(files[i].label, r.x + 20, r.y + 22, 4, text, r.w - 60);
-        label(">", r.x + r.w - 43, r.y + 22, 4, muted);
+        label(files[i].label, r.x + 20, r.y + 22, text, r.w - 60);
+        label(">", r.x + r.w - 43, r.y + 22, muted);
     }
-    if (files.empty()) label("No firmware files in this folder", left, 246, 4, muted, 1152);
+    if (files.empty()) label("No firmware files in this folder", left, 246, muted, 1152);
     if (filePage > 0) button({left, 564, 153, 78}, "Prev", Action::Previous);
     if (end < int(files.size())) button({right - 153, 564, 153, 78}, "Next", Action::Next);
 }
 
 void drawReview() {
-    button({left, 110, 151, 74}, "< Back", Action::Back);
-    label("Review install", left + 181, 126, 6, text);
+    button({left, 110, 164, 74}, "< Back", Action::Back);
+    label("Review install", left + 181, 126, text);
     box({left, 213, right - left, 198}, panel);
-    label(image.substring(image.lastIndexOf('/') + 1), left + 24, 238, 5, text, 1090);
+    label(image.substring(image.lastIndexOf('/') + 1), left + 24, 238, text, 1090);
     auto file = SDM.open(image);
-    label(file ? "File size " + mib(file.size()) : "SD file unavailable", left + 24, 310, 4, muted);
+    label(file ? "File size " + mib(file.size()) : "SD file unavailable", left + 24, 310, muted);
     if (file) file.close();
     button({right - 245, 448, 245, 84}, "Install", Action::Install, 0, true, sdcardMounted);
 }
