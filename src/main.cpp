@@ -5,6 +5,7 @@
 #include "idf/idf_wifi.h"
 #include "idf/launcher_platform.h"
 #include "nvs_flash.h"
+#include "tab5_home.h"
 #if BOOT_LOGIC_ON_NVS
 #include "nvs.h"
 #include "nvs_helpers.h"
@@ -252,7 +253,7 @@ void setup() {
             nvsHandle.commit();
         }
     }
-    if(init) ESP.restart();
+    if (init) ESP.restart();
 
 #endif
 
@@ -307,7 +308,9 @@ void setup() {
         tftWidth = displayConfig.width;
     }
     tft->fillScreen(BGCOLOR);
+#ifndef TAB5_LAUNCHER
     initDisplay(true);
+#endif
     RAM_LOG("after-first-display");
 
     // Init post setup GPIO before SD Card initializes
@@ -361,6 +364,12 @@ void setup() {
 
     // Init any device specific hardware after TFT+SD+CardKb
     _late_setup_gpio();
+
+#ifdef TAB5_LAUNCHER
+    tab5UsbStart();
+    tab5HomeBegin();
+    return;
+#endif
 
     // Start Bootscreen timer
     int i = launcherMillis();
@@ -470,6 +479,10 @@ Launcher:
 **********************************************************************/
 #ifndef HEADLESS
 void loop() {
+#ifdef TAB5_LAUNCHER
+    tab5HomeLoop();
+    return;
+#endif
     static bool loggedFirstLoop = false;
     if (!loggedFirstLoop) {
         RAM_LOG("first-loop-start");

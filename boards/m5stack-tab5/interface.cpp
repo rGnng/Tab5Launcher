@@ -1,3 +1,4 @@
+#include "../../src/tab5_home.h"
 #include "cardkb2.h"
 #include "idf/idf_wifi.h"
 #include "idf/launcher_platform.h"
@@ -212,7 +213,10 @@ bool isCharging() { return M5.Power.isCharging() == m5::Power_Class::is_charging
 
 void _setBrightness(uint8_t brightval) { M5.Display.setBrightness(brightval); }
 
+bool tab5BoardKeyboardPresent() { return tab5KbReady || CardKB2Installed; }
+
 void InputHandler(void) {
+    tab5UsbPoll();
     // Late keyboard hot-plug: the INT ISR flagged activity while the keyboard was
     // absent, so retry the initialization and enable the navigation flow.
     if (!tab5KbReady && tab5KbHotplug) {
@@ -220,6 +224,13 @@ void InputHandler(void) {
         tab5KbRetry();
     }
     tab5KbPoll();
+
+    if (tab5HomeActive()) {
+        M5.update();
+        const auto touch = M5.Touch.getDetail();
+        tab5HomeTouch(touch.isPressed() || touch.isHolding(), touch.x, touch.y);
+        return;
+    }
 
     static long tm = launcherMillis();
     if (launcherMillis() - tm > 200 || LongPress) {

@@ -646,10 +646,12 @@ void settings_menu() {
                  saveConfigs();
              }}
         );
+#ifndef TAB5_LAUNCHER
         options.push_back({bootToApp ? "[ ] Boot to Launcher" : "[x] Boot to Launcher", [=]() {
                                bootToApp = !bootToApp;
                                saveConfigs();
                            }});
+#endif
         options.push_back({"[" + String(bootTimer + 1) + "] Boot Timer (s)", [=]() {
                                setBootTimer();
                                saveConfigs();
