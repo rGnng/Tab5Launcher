@@ -27,8 +27,25 @@ constexpr int textHeight = 8 * tab5LauncherTextScale, glyphWidth = 6 * tab5Launc
 constexpr char settingsNamespace[] = "tab5ui";
 constexpr char defaultKey[] = "default_app";
 
-enum class Page { Home, Files, Review };
-enum class Action { Tools, Sd, Back, File, Install, Auto, Remove, Launch, Previous, Next };
+enum class Page { Home, Files, Review, Tools };
+enum class Action {
+    Tools,
+    Sd,
+    Back,
+    File,
+    Install,
+    Auto,
+    Remove,
+    Launch,
+    Previous,
+    Next,
+    DisableAuto,
+    Partitions,
+    UsbStorage,
+    NetworkInstall,
+    Settings,
+    PowerOff
+};
 struct Rect {
     int x, y, w, h;
     bool has(int px, int py) const { return px >= x && py >= y && px < x + w && py < y + h; }
@@ -45,7 +62,6 @@ struct App {
 };
 std::atomic<bool> homeActive{false};
 std::atomic<uint32_t> touchEvent{0};
-bool touchHeld = false; // Input task only.
 Page page = Page::Home;
 std::vector<App> apps;
 std::vector<Button> buttons;
@@ -141,7 +157,8 @@ void header() {
     label("Tab5Launcher", left, 26, text);
     tft->drawFastHLine(0, 94, 1280, rule);
     drawStatus();
-    button({1068, 10, 148, 73}, "Tools", Action::Tools);
+    if (page == Page::Tools) button({1068, 10, 148, 73}, "Back", Action::Back);
+    else button({1068, 10, 148, 73}, "Tools", Action::Tools);
 }
 
 void drawStorage(int y) {
@@ -211,8 +228,19 @@ void drawReview() {
     label(image.substring(image.lastIndexOf('/') + 1), left + 24, 238, text, 1090);
     auto file = SDM.open(image);
     label(file ? "File size " + mib(file.size()) : "SD file unavailable", left + 24, 310, muted);
-    if (file) file.close();
-    button({right - 245, 448, 245, 84}, "Install", Action::Install, 0, true, sdcardMounted);
+    const bool available = bool(file);
+    if (available) file.close();
+    button({right - 245, 448, 245, 84}, "Install", Action::Install, 0, available, available);
+}
+
+void drawTools() {
+    label("Tools", left, 132, text);
+    button({left, 196, 566, 112}, "USB storage", Action::UsbStorage, 0, false, sdcardMounted);
+    button({650, 196, 566, 112}, "Network install", Action::NetworkInstall);
+    button({left, 324, 566, 112}, "Partitions", Action::Partitions);
+    button({650, 324, 566, 112}, "Settings", Action::Settings);
+    button({left, 452, 566, 112}, "Disable auto-boot", Action::DisableAuto, 0, false, !autoApp.isEmpty());
+    button({650, 452, 566, 112}, "Power off", Action::PowerOff);
 }
 
 void draw() {
@@ -221,6 +249,7 @@ void draw() {
     header();
     if (page == Page::Home) drawHome();
     else if (page == Page::Files) drawFiles();
+    else if (page == Page::Tools) drawTools();
     else drawReview();
     tft->drawFastHLine(0, 664, 1280, rule);
     label(
@@ -233,8 +262,11 @@ void draw() {
 }
 
 void readFiles() {
+    const bool previousOnlyBins = onlyBins, previousNoDotFiles = noDotFiles;
     onlyBins = noDotFiles = true;
     readFs(directory, files);
+    onlyBins = previousOnlyBins;
+    noDotFiles = previousNoDotFiles;
     if (!files.empty() && files.back().label == "> Back") files.pop_back();
     filePage = 0;
 }
@@ -255,47 +287,52 @@ void back() {
 }
 
 void enteringLegacy() {
+    launcherInputLock();
+    resetGlobals();
+    returnToMenu = false;
     homeActive.store(false);
     touchEvent.store(0);
+    launcherInputUnlock();
 }
 
 void returningFromLegacy() {
     launcherInputLock();
     resetGlobals();
-    launcherInputUnlock();
     touchEvent.store(0);
     homeActive.store(true);
+    launcherInputUnlock();
     dirty = true;
 }
 
-void tools() {
+void runTool(void (*operation)()) {
     enteringLegacy();
-    std::vector<Option> options = {
-        {"Back",              [] {}                  },
-        {"Disable auto-boot",
-         [] {
-             if (lnvs::setString(settingsNamespace, defaultKey, "")) autoApp = "";
-             else displayError("Could not save auto-boot");
-         }                                           },
-        {"Partitions",        [] { partList(); }     },
-        {"USB storage",
-         [] {
-             if (setupSdCard()) MassStorage();
-             else displayError("Insert SD card");
-         }                                           },
-        {"Network install",   [] { ota_function(); } },
-        {"Settings",          [] { settings_menu(); }},
-        {"Power off",         [] { powerOff(); }     },
-    };
-    loopOptions(options);
+    operation();
     refreshApps();
-    go(Page::Home);
+    go(Page::Tools);
     returningFromLegacy();
 }
 
 void invoke(Button pressed) {
     switch (pressed.action) {
-        case Action::Tools: tools(); break;
+        case Action::Tools:
+            go(Page::Tools);
+            launcherConsolePrintln("Tab5Launcher Tools opened");
+            break;
+        case Action::DisableAuto:
+            if (lnvs::setString(settingsNamespace, defaultKey, "")) autoApp = "";
+            else displayError("Could not save auto-boot");
+            go(Page::Tools);
+            break;
+        case Action::Partitions: runTool([] { partList(); }); break;
+        case Action::UsbStorage:
+            runTool([] {
+                if (setupSdCard()) MassStorage();
+                else displayError("Insert SD card");
+            });
+            break;
+        case Action::NetworkInstall: runTool([] { ota_function(); }); break;
+        case Action::Settings: runTool(settings_menu); break;
+        case Action::PowerOff: powerOff(); break;
         case Action::Sd:
             directory = "/";
             readFiles();
@@ -366,12 +403,11 @@ void cancelCountdown(bool touch) {
 
 bool tab5HomeActive() { return homeActive.load(); }
 
-void tab5HomeTouch(bool pressed, uint16_t x, uint16_t y) {
-    if (pressed && !touchHeld) touchEvent.store(0x80000000u | (uint32_t(y) << 16) | x);
-    touchHeld = pressed;
-}
+void tab5HomeTouch(uint16_t x, uint16_t y) { touchEvent.store(0x80000000u | (uint32_t(y) << 16) | x); }
 
 void tab5HomeBegin() {
+    if (dimmerSet == 20) dimmerSet = 0; // The old default was not a selectable timeout.
+    wakeUpScreen();
     BGCOLOR = black;
     FGCOLOR = text;
     ALCOLOR = gray(58);
@@ -402,14 +438,15 @@ void tab5HomeLoop() {
     launcherInputUnlock();
     const uint32_t touch = touchEvent.exchange(0);
 
-    if (countdown && (input || touch)) cancelCountdown(touch != 0);
-    else if (touch) {
+    const bool canceling = countdown && (input || touch);
+    if (canceling) cancelCountdown(touch != 0);
+    if (touch) {
         const int x = touch & 0xffff, y = (touch >> 16) & 0x7fff;
         auto found =
             std::find_if(buttons.begin(), buttons.end(), [=](const Button &b) { return b.bounds.has(x, y); });
-        if (found != buttons.end()) invoke(*found);
-    } else if (escape) back();
-    else if (select && focus >= 0 && focus < int(buttons.size())) invoke(buttons[focus]);
+        if (found != buttons.end() && (!canceling || found->action == Action::Tools)) invoke(*found);
+    } else if (!canceling && escape) back();
+    else if (!canceling && select && focus >= 0 && focus < int(buttons.size())) invoke(buttons[focus]);
     else if (direction && !buttons.empty()) {
         const int size = buttons.size();
         focus = focus < 0 ? (direction > 0 ? 0 : size - 1) : (focus + direction + size) % size;
@@ -454,10 +491,13 @@ void tab5HomeLoop() {
             if (!SDM.readRAW(sector, 0)) {
                 SDM.end();
                 sdcardMounted = false;
-                if (page != Page::Home) go(Page::Home);
+                if (page == Page::Files || page == Page::Review) go(Page::Home);
             }
         } else setupSdCard();
-        if (sdcardMounted != wasMounted) dirty = true;
+        if (sdcardMounted != wasMounted) {
+            focus = -1;
+            dirty = true;
+        }
     }
     if (dirty) {
         draw();
