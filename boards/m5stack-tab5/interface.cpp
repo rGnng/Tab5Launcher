@@ -182,10 +182,11 @@ void _setup_gpio() {
     -D FG=9
     */
     _fp = 3;
-    _fm = 6;
-    _fg = 9;
+    _fm = 4;
+    _fg = 6;
 
     M5.begin();
+    M5.Display.setFont(&lgfx::fonts::Font0);
     M5.Power.setExtOutput(true);
     launcherGpioOutput(SDIO2_RST);
     launcherGpioWrite(SDIO2_RST, 1);

@@ -55,7 +55,7 @@ uint32_t lastPoll = 0, lastSdPoll = 0;
 uint32_t systemBytes = 0, appBytes = 0, flashBytes = 0;
 int shownSeconds = 0, appPage = 0, filePage = 0, focus = -1;
 bool countdown = false, dirty = true;
-bool keyboard = false, pad = false;
+bool keyboard = false;
 constexpr int appPageSize = 3;
 constexpr int filePageSize = 4;
 
@@ -74,16 +74,16 @@ void label(const String &value, int x, int y, int size, uint16_t color, int widt
 String mib(uint32_t bytes) { return String(double(bytes) / 1048576.0, 2) + " MiB"; }
 
 void box(Rect r, uint16_t fill, uint16_t edge = rule) {
-    tft->fillRoundRect(r.x, r.y, r.w, r.h, 9, fill);
-    tft->drawRoundRect(r.x, r.y, r.w, r.h, 9, edge);
+    tft->fillRect(r.x, r.y, r.w, r.h, fill);
+    tft->drawRect(r.x, r.y, r.w, r.h, edge);
 }
 
 void buttonFace(Rect r, const String &name, bool highlighted, bool selected, bool enabled = true) {
     const uint16_t fill = highlighted ? accent : panel;
     box(r, fill, selected ? text : rule);
-    if (selected) tft->drawRoundRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 11, text);
+    if (selected) tft->drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, text);
     tft->setTextFont(1);
-    const int font = name == "Auto-boot" ? 3 : 4;
+    const int font = int(name.length()) * 24 > r.w - 16 ? 3 : 4;
     tft->setTextSize(font);
     tft->setTextColor(highlighted ? black : enabled ? text : gray(94));
     tft->drawCentreString(name, r.x + r.w / 2, r.y + (r.h - font * 8) / 2, 1);
@@ -120,19 +120,10 @@ bool refreshApps() {
 
 void drawStatus() {
     if (keyboard) {
-        tft->drawRoundRect(880, 32, 45, 29, 4, accent);
+        tft->drawRect(943, 32, 45, 29, accent);
         for (int y = 40; y <= 47; y += 7)
-            for (int x = 886; x <= 915; x += 6) tft->fillRect(x, y, 4, 3, accent);
-        tft->fillRect(893, 54, 19, 2, accent);
-    }
-    if (pad) {
-        tft->fillRoundRect(943, 33, 46, 30, 11, accent);
-        tft->fillRect(951, 45, 13, 4, black);
-        tft->fillRect(956, 40, 4, 13, black);
-        tft->fillCircle(975, 42, 2, black);
-        tft->fillCircle(980, 47, 2, black);
-        tft->fillCircle(970, 47, 2, black);
-        tft->fillCircle(975, 52, 2, black);
+            for (int x = 949; x <= 978; x += 6) tft->fillRect(x, y, 4, 3, accent);
+        tft->fillRect(956, 54, 19, 2, accent);
     }
     const auto color = sdcardMounted ? accent : off;
     tft->fillRect(1008, 28, 21, 39, color);
@@ -369,10 +360,12 @@ void invoke(Button pressed) {
     }
 }
 
-void cancelCountdown() {
+void cancelCountdown(bool touch) {
     countdown = false;
     dirty = true;
-    launcherConsolePrintln("Tab5Launcher auto-boot canceled");
+    launcherConsolePrintln(
+        touch ? "Tab5Launcher auto-boot canceled by touch" : "Tab5Launcher auto-boot canceled by key"
+    );
 }
 
 } // namespace
@@ -415,7 +408,7 @@ void tab5HomeLoop() {
     launcherInputUnlock();
     const uint32_t touch = touchEvent.exchange(0);
 
-    if (countdown && (input || touch)) cancelCountdown();
+    if (countdown && (input || touch)) cancelCountdown(touch != 0);
     else if (touch) {
         const int x = touch & 0xffff, y = (touch >> 16) & 0x7fff;
         auto found =
@@ -454,10 +447,8 @@ void tab5HomeLoop() {
     if (now - lastPoll >= 250) {
         lastPoll = now;
         const bool kb = tab5BoardKeyboardPresent() || tab5UsbKeyboardPresent();
-        const bool controller = tab5ControllerPresent();
-        if (keyboard != kb || pad != controller) {
+        if (keyboard != kb) {
             keyboard = kb;
-            pad = controller;
             dirty = true;
         }
     }

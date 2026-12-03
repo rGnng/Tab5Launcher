@@ -19,6 +19,26 @@
 // them. See the library's README for the flag vocabulary.
 tft_display *tft = new tft_display();
 
+namespace {
+inline void fillPanelRect(int x, int y, int w, int h, int radius, uint32_t color) {
+#ifdef TAB5_LAUNCHER
+    (void)radius;
+    tft->fillRect(x, y, w, h, color);
+#else
+    tft->fillRoundRect(x, y, w, h, radius, color);
+#endif
+}
+
+inline void drawPanelRect(int x, int y, int w, int h, int radius, uint32_t color) {
+#ifdef TAB5_LAUNCHER
+    (void)radius;
+    tft->drawRect(x, y, w, h, color);
+#else
+    tft->drawRoundRect(x, y, w, h, radius, color);
+#endif
+}
+} // namespace
+
 /***************************************************************************************
 ** Function name: displayScrollingText
 ** Description:   Scroll large texts into screen
@@ -203,7 +223,7 @@ void setTftDisplay(int x, int y, uint16_t fc, int size, uint16_t bg) {
 ***************************************************************************************/
 void TouchFooter(uint16_t color) {
 #if defined(HAS_TOUCH) && !defined(HAS_TOUCH_NO_BORDER)
-    tft->drawRoundRect(5 + RES, tftHeight + 2, tftWidth - 10 - 2 * RES, (_fm * LH + 4), 5, color);
+    drawPanelRect(5 + RES, tftHeight + 2, tftWidth - 10 - 2 * RES, (_fm * LH + 4), 5, color);
     tft->setTextColor(color);
     tft->setTextSize(_fm);
     tft->drawString("<<<", 11 + RES, tftHeight + 4);
@@ -218,7 +238,7 @@ void TouchFooter(uint16_t color) {
 ***************************************************************************************/
 void TouchFooter2(uint16_t color) {
 #if defined(HAS_TOUCH) && !defined(HAS_TOUCH_NO_BORDER)
-    tft->drawRoundRect(5 + RES, tftHeight + 2, tftWidth - 10 - 2 * RES, (_fm * LH + 4), 5, color);
+    drawPanelRect(5 + RES, tftHeight + 2, tftWidth - 10 - 2 * RES, (_fm * LH + 4), 5, color);
     tft->setTextColor(color);
     tft->setTextSize(_fm);
     tft->drawString("<<", 11 + RES, tftHeight + 4);
@@ -250,7 +270,7 @@ void initDisplay(bool doAll) {
 
     if (_name == 1) name = "u/bmorcelli";
     else if (_name == 2) name = "gh/bmorcelli";
-    tft->drawRoundRect(3, 3, tftWidth - 6, tftHeight - 6, 5, FGCOLOR);
+    drawPanelRect(3, 3, tftWidth - 6, tftHeight - 6, 5, FGCOLOR);
 
     int matrixTopMargin = 10;
 #if defined(HAS_TOUCH) || defined(HAS_KEYBOARD) || defined(USE_CARDKB2)
@@ -395,8 +415,8 @@ void displayCurrentVersion(
 ) {
     // tft->fillScreen(BGCOLOR);
     tft->fillRect(0, tftHeight - 5, tftWidth, 5, BGCOLOR);
-    tft->drawRoundRect(5, 5, tftWidth - 10, tftHeight - 10, 5, FGCOLOR);
-    tft->fillRoundRect(6, 6, tftWidth - 12, tftHeight - 12, 5, BGCOLOR);
+    drawPanelRect(5, 5, tftWidth - 10, tftHeight - 10, 5, FGCOLOR);
+    fillPanelRect(6, 6, tftWidth - 12, tftHeight - 12, 5, BGCOLOR);
 
     setTftDisplay(10, 10, ~BGCOLOR, _fm, BGCOLOR);
     String name2 = String(name);
@@ -428,7 +448,7 @@ void displayCurrentVersion(
 
     setTftDisplay(-1, -1, ALCOLOR, _fm, BGCOLOR);
     tft->drawCentreString("Options", tftWidth / 2, tftHeight - (10 + _fm * 9), 1);
-    tft->drawRoundRect(
+    drawPanelRect(
         tftWidth / 2 - 3 * _fm * 11, tftHeight - (12 + _fm * 9), _fm * 6 * 11, _fm * 8 + 3, 3, ALCOLOR
     );
 
@@ -525,7 +545,7 @@ void displayRedStripe(const String &text, uint16_t fgcolor, uint16_t bgcolor, bo
     int rectY = tftHeight / 2 - rectH / 2;
     if (rectY < 0) rectY = 0;
 
-    tft->fillRoundRect(rectX, rectY, rectW, rectH, 7, bgcolor);
+    fillPanelRect(rectX, rectY, rectW, rectH, 7, bgcolor);
     tft->setTextColor(fgcolor, bgcolor);
     tft->setTextSize(size);
 
@@ -590,9 +610,9 @@ void progressHandler(size_t progress, size_t total) {
         tft->drawPixel(0, 0, 0);
         tft->setTextSize(_fm);
         tft->setTextColor(ALCOLOR);
-        tft->fillRoundRect(6, 6, tftWidth - 12, tftHeight - 12, 5, BGCOLOR);
+        fillPanelRect(6, 6, tftWidth - 12, tftHeight - 12, 5, BGCOLOR);
         tft->drawCentreString("-=Launcher=-", tftWidth / 2, panelHeight() > 200 ? 20 : 10, 1);
-        tft->drawRoundRect(5, 5, tftWidth - 10, tftHeight - 10, 5, FGCOLOR);
+        drawPanelRect(5, 5, tftWidth - 10, tftHeight - 10, 5, FGCOLOR);
         if (prog_handler == 1) {
             tft->drawRect(18, tftHeight - 28, tftWidth - 36, 17, ALCOLOR);
             tft->fillRect(20, tftHeight - 26, tftWidth - 40, 13, BGCOLOR);
@@ -817,11 +837,11 @@ Opt_Coord drawOptions(
 
     if (!partialRedraw) {
         if (border) {
-            if (firstItemSelected) tft->fillRoundRect(boxX, boxY, contentWidth, contentHeight, 5, bgcolor);
-            tft->drawRoundRect(boxX, boxY, contentWidth, contentHeight, 5, fgcolor);
+            if (firstItemSelected) fillPanelRect(boxX, boxY, contentWidth, contentHeight, 5, bgcolor);
+            drawPanelRect(boxX, boxY, contentWidth, contentHeight, 5, fgcolor);
         } else {
-            if (firstItemSelected) tft->fillRoundRect(3, 3, tftWidth - 6, tftHeight - 6, 5, bgcolor);
-            tft->drawRoundRect(2, 2, tftWidth - 4, tftHeight - 4, 5, fgcolor);
+            if (firstItemSelected) fillPanelRect(3, 3, tftWidth - 6, tftHeight - 6, 5, bgcolor);
+            drawPanelRect(2, 2, tftWidth - 4, tftHeight - 4, 5, fgcolor);
         }
     }
 
@@ -1053,8 +1073,8 @@ void drawMainMenu(std::vector<MenuOptions> &opt, int index, bool forceFullRedraw
 
         if (i == index) {
             // Selected item
-            tft->fillRoundRect(x + 6, y + 6, w - 6, h - 6, 5, DARKGREY);
-            tft->fillRoundRect(x, y, w - 6, h - 6, 5, selectedColor);
+            fillPanelRect(x + 6, y + 6, w - 6, h - 6, 5, DARKGREY);
+            fillPanelRect(x, y, w - 6, h - 6, 5, selectedColor);
             tft->setTextColor(BGCOLOR, selectedColor);
             // Draw text in the center of the icon
             tft->drawCentreString(opt[i].name, x + (w - 6) / 2, y + (h - 6) / 2 - LH * f_size / 2, 1);
@@ -1065,7 +1085,7 @@ void drawMainMenu(std::vector<MenuOptions> &opt, int index, bool forceFullRedraw
             int drawH = h;
             if (compactOneLine) {
                 int insetY = h > 20 ? 4 : 2;
-                tft->fillRoundRect(x, y, w, h, 5, BGCOLOR);
+                fillPanelRect(x, y, w, h, 5, BGCOLOR);
                 drawY += insetY;
                 drawH -= 2 * insetY;
                 if (drawH < 8) {
@@ -1077,11 +1097,11 @@ void drawMainMenu(std::vector<MenuOptions> &opt, int index, bool forceFullRedraw
             tft->fillRect(x, y, 4, 4, BGCOLOR);
             tft->fillRect(x + w - 4, y + h - 4, 4, 4, BGCOLOR);
             // Non-selected item
-            tft->drawRoundRect(drawX, drawY, drawW, drawH, 5, BGCOLOR);
-            tft->drawRoundRect(drawX + 1, drawY + 1, drawW - 2, drawH - 2, 5, BGCOLOR);
-            tft->drawRoundRect(drawX + 2, drawY + 2, drawW - 4, drawH - 4, 5, BGCOLOR);
-            tft->fillRoundRect(drawX + 3, drawY + 3, drawW - 6, drawH - 6, 5, BGCOLOR);
-            tft->drawRoundRect(drawX + 3, drawY + 3, drawW - 6, drawH - 6, 5, itemColor);
+            drawPanelRect(drawX, drawY, drawW, drawH, 5, BGCOLOR);
+            drawPanelRect(drawX + 1, drawY + 1, drawW - 2, drawH - 2, 5, BGCOLOR);
+            drawPanelRect(drawX + 2, drawY + 2, drawW - 4, drawH - 4, 5, BGCOLOR);
+            fillPanelRect(drawX + 3, drawY + 3, drawW - 6, drawH - 6, 5, BGCOLOR);
+            drawPanelRect(drawX + 3, drawY + 3, drawW - 6, drawH - 6, 5, itemColor);
             tft->setTextColor(itemColor, BGCOLOR);
             // Draw text in the center of the icon
             tft->drawCentreString(opt[i].name, drawX + drawW / 2, drawY + drawH / 2 - LH * f_size / 2, 1);
@@ -1194,8 +1214,8 @@ int drawBootAppShortcuts(std::vector<MenuOptions> &opt) {
         int by = y + row * (boxH + 2);
         opt[i].setCoords(x, by, boxW - 2, boxH);
 
-        // tft->fillRoundRect(x, by, boxW - 2, boxH, 3, BGCOLOR);
-        tft->drawRoundRect(x, by, boxW - 2, boxH, 3, FGCOLOR);
+        // fillPanelRect(x, by, boxW - 2, boxH, 3, BGCOLOR);
+        drawPanelRect(x, by, boxW - 2, boxH, 3, FGCOLOR);
 
         String name = opt[i].name;
         if (static_cast<int>(name.length()) > maxNameChars) name = name.substring(0, maxNameChars);
@@ -1215,7 +1235,7 @@ int drawBootAppShortcuts(std::vector<MenuOptions> &opt) {
     return y + rows * (boxH + 2);
 }
 void drawDeviceBorder() {
-    tft->drawRoundRect(5, 5, tftWidth - 10, tftHeight - 10, 5, FGCOLOR);
+    drawPanelRect(5, 5, tftWidth - 10, tftHeight - 10, 5, FGCOLOR);
     tft->drawLine(5, (6 + 6 + _fp * LH + 5), tftWidth - 6, (6 + 6 + _fp * LH + 5), FGCOLOR);
 }
 
@@ -1244,14 +1264,14 @@ void drawWifiStatus(bool hasBattery) {
 }
 
 void drawBatteryStatus(uint8_t bat, bool charging) {
-    tft->drawRoundRect(tftWidth - 42 - RES, 7, 34, _fp * LH + 9, 2, FGCOLOR);
+    drawPanelRect(tftWidth - 42 - RES, 7, 34, _fp * LH + 9, 2, FGCOLOR);
     tft->setTextSize(_fp);
     tft->setTextColor(FGCOLOR, BGCOLOR);
     // Excludes the Marauder Mini and anything else that short: no room for a
     // percentage beside the gauge.
     if (panelHeight() > 140) tft->drawRightString("  " + String(bat) + "%", tftWidth - 45 - RES, 12, 1);
-    tft->fillRoundRect(tftWidth - 40 - RES, 9, 30, _fp * LH + 5, 2, BGCOLOR);
-    tft->fillRoundRect(tftWidth - 40 - RES, 9, 30 * bat / 100, _fp * LH + 5, 2, FGCOLOR);
+    fillPanelRect(tftWidth - 40 - RES, 9, 30, _fp * LH + 5, 2, BGCOLOR);
+    fillPanelRect(tftWidth - 40 - RES, 9, 30 * bat / 100, _fp * LH + 5, 2, FGCOLOR);
     tft->drawLine(tftWidth - 30 - RES, 9, tftWidth - 30 - RES, 9 + _fp * LH + 6, BGCOLOR);
     tft->drawLine(tftWidth - 20 - RES, 9, tftWidth - 20 - RES, 9 + _fp * LH + 6, BGCOLOR);
     if (!charging) return;
