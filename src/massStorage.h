@@ -35,7 +35,7 @@ public:
     static void displayMessage(String message);
 
 private:
-    void beginUsb(void);
+    bool beginUsb(void);
 };
 
 int32_t usbWriteCallback(uint32_t lba, uint32_t offset, uint8_t *buffer, uint32_t bufsize);

@@ -31,8 +31,12 @@ bool MassStorage::shouldStop = false;
 namespace {
 usb_phy_handle_t s_usbPhy = nullptr;
 TaskHandle_t s_usbDeviceTask = nullptr;
+bool s_usbPrepared = false;
 bool s_usbStarted = false;
 bool s_usbMounted = false;
+#if defined(SDM_SD)
+bool s_tryMultiBlockRead = true;
+#endif
 
 // Temporary MSC I/O tracing to a log file for debugging the macOS mount failure
 // (https://github.com/bmorcelli/Launcher/issues/424). Disable once resolved.
@@ -220,6 +224,8 @@ bool beginUsbRaw() {
 }
 
 void endUsbRaw() {
+    if (!s_usbPrepared) return;
+    s_usbPrepared = false;
     s_usbMounted = false;
     if (s_usbStarted) {
         tud_disconnect();
@@ -418,6 +424,9 @@ void MassStorage::setup() {
     displayMessage("Mounting...");
 
     setShouldStop(false);
+#if defined(SDM_SD)
+    s_tryMultiBlockRead = true;
+#endif
 
     if (!setupSdCard()) {
         displayError("SD card not found.");
@@ -427,7 +436,11 @@ void MassStorage::setup() {
 #if defined(MSC_SD_RAISE_CLOCK)
     raiseSdClockForMsc();
 #endif
-    beginUsb();
+    if (!beginUsb()) {
+        endUsbRaw();
+        displayError("USB storage could not start");
+        return;
+    }
 
     vTaskDelay(pdTICKS_TO_MS(100));
     return loop();
@@ -437,8 +450,9 @@ void MassStorage::loop() {
     while (!check(EscPress) && !shouldStop) yield();
 }
 
-void MassStorage::beginUsb() {
+bool MassStorage::beginUsb() {
     drawUSBStickIcon(false);
+    s_usbPrepared = true;
     Serial.flush();
 #if ARDUINO_USB_CDC_ON_BOOT
     // Serial is the USB CDC that is about to lose its PHY, so it has to be shut down first.
@@ -458,15 +472,23 @@ void MassStorage::beginUsb() {
     usb_wrap_ll_phy_set_pullup_strength(&USB_WRAP, true);
 #endif
     s_usbMounted = false;
-    beginUsbRaw();
+    return beginUsbRaw();
 }
 
 void MassStorage::displayMessage(String message) {
+#if defined(TAB5_LAUNCHER)
+    tft->fillScreen(BGCOLOR);
+    tft->drawRect(5, 5, tftWidth - 10, tftHeight - 10, ALCOLOR);
+    setTftDisplay(12, 18, FGCOLOR, _fp, BGCOLOR);
+    tft->drawCentreString("USB storage", tftWidth / 2, 18, 1);
+    tft->drawRightString("Back", tftWidth - 20, 18, 1);
+#else
     tft->drawRoundRect(5, 5, tftWidth - 10, tftHeight - 10, 5, ALCOLOR);
     tft->fillRoundRect(6, 6, tftWidth - 12, tftHeight - 12, 5, BGCOLOR);
     setTftDisplay(7, 7, ALCOLOR, _fp, BGCOLOR);
     tft->drawCentreString("-= USB MSC =-", tftWidth / 2, 0, 8);
     tft->setCursor(10, 20);
+#endif
     tftprint(message, 10, 5);
 }
 
@@ -552,14 +574,16 @@ struct SdDrive : fs::SDFS {
 
 static bool readSectors(uint8_t *dst, uint32_t sector, uint32_t count, uint32_t secSize) {
 #if defined(SDM_SD)
-    (void)secSize;
-    return disk_read(SdDrive::pdrv(), dst, sector, count) == RES_OK;
-#else
+    if (count > 1 && s_tryMultiBlockRead) {
+        if (disk_read(SdDrive::pdrv(), dst, sector, count) == RES_OK) return true;
+        MSC_LOG("multi-block read failed at sector %lu; using individual reads", (unsigned long)sector);
+        s_tryMultiBlockRead = false;
+    }
+#endif
     for (uint32_t i = 0; i < count; ++i) {
         if (!SDM.readRAW(dst + i * secSize, sector + i)) return false;
     }
     return true;
-#endif
 }
 
 int32_t usbReadCallback(uint32_t lba, uint32_t offset, void *buffer, uint32_t bufsize) {
