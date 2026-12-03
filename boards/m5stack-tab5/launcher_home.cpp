@@ -23,7 +23,7 @@ constexpr uint16_t gray(unsigned v) { return ((v >> 3) << 11) | ((v >> 2) << 5) 
 constexpr uint16_t black = gray(0), panel = gray(21), rule = gray(52), text = gray(242);
 constexpr uint16_t muted = gray(170), accent = gray(218), off = gray(133);
 constexpr int left = 64, right = 1216, rowHeight = 107;
-constexpr int textScale = 4, textHeight = 8 * textScale, glyphWidth = 6 * textScale;
+constexpr int textHeight = 8 * tab5LauncherTextScale, glyphWidth = 6 * tab5LauncherTextScale;
 constexpr char settingsNamespace[] = "tab5ui";
 constexpr char defaultKey[] = "default_app";
 
@@ -62,7 +62,7 @@ constexpr int filePageSize = 4;
 
 void label(const String &value, int x, int y, uint16_t color, int width = 0) {
     tft->setTextFont(1);
-    tft->setTextSize(textScale);
+    tft->setTextSize(tab5LauncherTextScale);
     tft->setTextColor(color);
     String fitting = value;
     if (width > 0 && fitting.length() > static_cast<unsigned>(width / glyphWidth)) {
@@ -84,7 +84,7 @@ void buttonFace(Rect r, const String &name, bool highlighted, bool selected, boo
     box(r, fill, selected ? text : rule);
     if (selected) tft->drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, text);
     tft->setTextFont(1);
-    tft->setTextSize(textScale);
+    tft->setTextSize(tab5LauncherTextScale);
     tft->setTextColor(highlighted ? black : enabled ? text : gray(94));
     tft->drawCentreString(name, r.x + r.w / 2, r.y + (r.h - textHeight) / 2, 1);
 }
@@ -224,10 +224,9 @@ void draw() {
     else drawReview();
     tft->drawFastHLine(0, 664, 1280, rule);
     label(
-        countdown ? "Touch or press a button to cancel auto-boot" : "Touch or use arrows to navigate",
+        countdown ? "Touch or press a key to cancel auto-boot" : "Touch or use arrows to navigate",
         left,
         682,
-        3,
         muted
     );
     tft->display(false);

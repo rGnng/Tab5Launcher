@@ -175,13 +175,7 @@ static void tab5KbPoll() {
 }
 
 void _setup_gpio() {
-    /*
-    Can't be set in build_flags
-    -D FP=3
-    -D FM=6
-    -D FG=9
-    */
-    _fp = _fm = _fg = 4;
+    _fp = _fm = _fg = tab5LauncherTextScale;
 
     M5.begin();
     M5.Display.setFont(&lgfx::fonts::Font0);

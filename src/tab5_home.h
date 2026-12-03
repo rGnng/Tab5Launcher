@@ -3,6 +3,8 @@
 #ifdef TAB5_LAUNCHER
 #include <cstdint>
 
+inline constexpr int tab5LauncherTextScale = 4;
+
 void tab5HomeBegin();
 void tab5HomeLoop();
 bool tab5HomeActive();
