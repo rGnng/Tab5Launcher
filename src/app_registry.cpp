@@ -6,6 +6,7 @@
 #include "mykeyboard.h"
 #include "nvs_helpers.h"
 #include "settings.h"
+#include "tab5_home.h"
 #include "utils.h"
 #include <cstring>
 #include <esp_flash.h>
@@ -396,6 +397,9 @@ bool launcherBootAppByLabel(const char *label) {
     launcherBleBondsSwitchTo(label);
 
     lastInstalledApp = launcherAppDisplayNameForLabel(label);
+#ifdef TAB5_LAUNCHER
+    tab5HomeSetDefaultApp(label);
+#endif
     saveIntoNVS();
 
     return releaseHeapObjectsAndReboot();

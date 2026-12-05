@@ -2,6 +2,7 @@
 #include "app_registry.h"
 #include "backup_manager.h"
 #include "ble_bonds.h"
+#include "tab5_home.h"
 #include <globals.h>
 
 const char *launcherInstallDefaultDataLabel(uint8_t subtype) { return subtype == 0x81 ? "vfs" : "spiffs"; }
@@ -46,4 +47,7 @@ void launcherSaveInstalledAppMetadata(
     metadata.appNum = generateAppNum(sourceName);
     launcherSaveAppMetadata(metadata);
     lastInstalledApp = metadata.name;
+#ifdef TAB5_LAUNCHER
+    tab5HomeSetDefaultApp(installedLabel.c_str());
+#endif
 }

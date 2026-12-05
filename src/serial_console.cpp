@@ -8,7 +8,9 @@
 #include "nvs_helpers.h"
 #include "partition_install_layout.h"
 #include "partition_table_model.h"
+#include "sd_functions.h"
 #include "settings.h"
+#include "tab5_home.h"
 #include "utils.h"
 #include <Arduino.h>
 #include <algorithm>
@@ -911,6 +913,219 @@ static void printVersion() { launcherConsolePrintln("Launcher " LAUNCHER); }
 
 static void printWhoami() { launcherConsolePrintln(device_name.c_str()); }
 
+#ifdef TAB5_LAUNCHER
+static void handleTab5PauseCommand() {
+    tab5HomePauseBoot();
+    launcherConsolePrintln("OK boot paused");
+}
+
+static void handleTab5StatusCommand() {
+    const String ip = tab5NetIp();
+    const String def = tab5HomeDefaultApp();
+    launcherConsolePrintf(
+        "OK countdown=%d sd=%d wifi=%d ip=%s default_app=%s app_dir=%s\n",
+        tab5HomeCountdownActive() ? 1 : 0,
+        sdcardMounted ? 1 : 0,
+        tab5NetConnected() ? 1 : 0,
+        ip.isEmpty() ? "none" : ip.c_str(),
+        def.isEmpty() ? "none" : def.c_str(),
+        tab5AppDir
+    );
+}
+
+static void handleTab5AppListCommand() {
+    tab5SdLock();
+    if (!sdcardMounted) setupSdCard();
+    if (!sdcardMounted) {
+        tab5SdUnlock();
+        launcherConsolePrintln("ERR SD card not mounted");
+        return;
+    }
+    if (!tab5EnsureAppDir()) {
+        tab5SdUnlock();
+        launcherConsolePrintln("ERR could not open /tab5app");
+        return;
+    }
+    File dir = SDM.open(tab5AppDir);
+    if (!dir || !dir.isDirectory()) {
+        if (dir) dir.close();
+        tab5SdUnlock();
+        launcherConsolePrintln("ERR could not open /tab5app");
+        return;
+    }
+    File f = dir.openNextFile();
+    while (f) {
+        if (!f.isDirectory()) {
+            String name = String(f.name());
+            const int slash = name.lastIndexOf('/');
+            if (slash >= 0) name = name.substring(slash + 1);
+            if (!name.isEmpty() && !name.startsWith(".")) {
+                launcherConsolePrintf("FILE %s %u\n", name.c_str(), static_cast<unsigned>(f.size()));
+            }
+        }
+        f.close();
+        f = dir.openNextFile();
+    }
+    dir.close();
+    tab5SdUnlock();
+    launcherConsolePrintln("OK");
+}
+
+static void handleTab5AppDeleteCommand(const String &filename) {
+    if (!tab5ValidAppFilename(filename)) {
+        launcherConsolePrintln("ERR invalid filename");
+        return;
+    }
+    tab5SdLock();
+    if (!sdcardMounted) setupSdCard();
+    if (!sdcardMounted) {
+        tab5SdUnlock();
+        launcherConsolePrintln("ERR SD card not mounted");
+        return;
+    }
+    const String path = String(tab5AppDir) + "/" + filename;
+    if (!SDM.exists(path)) {
+        tab5SdUnlock();
+        launcherConsolePrintln("ERR file not found");
+        return;
+    }
+    const bool removed = SDM.remove(path);
+    tab5SdUnlock();
+    if (!removed) {
+        launcherConsolePrintln("ERR delete failed");
+        return;
+    }
+    launcherConsolePrintf("OK deleted %s\n", filename.c_str());
+}
+
+static void handleTab5AppPutCommand(const String &filename, uint32_t size) {
+    tab5HomePauseBoot();
+    if (!tab5ValidAppFilename(filename)) {
+        launcherConsolePrintln("ERR invalid filename");
+        return;
+    }
+    if (size == 0) {
+        launcherConsolePrintln("ERR invalid size");
+        return;
+    }
+
+    tab5SdLock();
+    if (!sdcardMounted) setupSdCard();
+    if (!sdcardMounted) {
+        tab5SdUnlock();
+        launcherConsolePrintln("ERR SD card not mounted");
+        return;
+    }
+    if (!tab5EnsureAppDir()) {
+        tab5SdUnlock();
+        launcherConsolePrintln("ERR could not create /tab5app");
+        return;
+    }
+
+    const String path = String(tab5AppDir) + "/" + filename;
+    File out = SDM.open(path, FILE_WRITE);
+    if (!out) {
+        tab5SdUnlock();
+        launcherConsolePrintln("ERR could not open file for write");
+        return;
+    }
+
+    launcherConsolePrintf("READY %u\n", static_cast<unsigned>(size));
+    launcherConsoleFlush();
+
+    bool suspendedInput = xHandle != nullptr;
+    if (suspendedInput) vTaskSuspend(xHandle);
+
+    unsigned long previousTimeout = Serial.getTimeout();
+    Serial.setTimeout(5000);
+
+    constexpr size_t kChunkSize = 2048;
+    static uint8_t chunkBuffer[kChunkSize];
+    bool ok = true;
+    String error;
+    size_t written = 0;
+    while (ok && written < size) {
+        size_t toRead = std::min(kChunkSize, static_cast<size_t>(size) - written);
+        size_t got = Serial.readBytes(chunkBuffer, toRead);
+        if (got == 0) {
+            ok = false;
+            error = "Stream read timeout";
+            break;
+        }
+        if (out.write(chunkBuffer, got) != got) {
+            ok = false;
+            error = "SD write failed";
+            break;
+        }
+        written += got;
+        launcherConsolePrintf("ACK %u/%u\n", static_cast<unsigned>(written), static_cast<unsigned>(size));
+        launcherConsoleFlush();
+    }
+    out.flush();
+    out.close();
+    if (!ok) SDM.remove(path);
+    tab5SdUnlock();
+
+    Serial.setTimeout(previousTimeout);
+    if (suspendedInput) vTaskResume(xHandle);
+
+    if (!ok) {
+        launcherConsolePrintf("ERR %s\n", error.c_str());
+        return;
+    }
+    launcherConsolePrintf("OK %s %u\n", path.c_str(), static_cast<unsigned>(written));
+}
+
+static void handleTab5AppInstallCommand(const String &filename) {
+    if (!tab5ValidAppFilename(filename)) {
+        launcherConsolePrintln("ERR invalid filename");
+        return;
+    }
+    tab5HomePauseBoot();
+    tab5SdLock();
+    if (!sdcardMounted) setupSdCard();
+    if (!sdcardMounted) {
+        tab5SdUnlock();
+        launcherConsolePrintln("ERR SD card not mounted");
+        return;
+    }
+    const String path = String(tab5AppDir) + "/" + filename;
+    if (!SDM.exists(path)) {
+        tab5SdUnlock();
+        launcherConsolePrintln("ERR file not found");
+        return;
+    }
+    tab5SdUnlock();
+    if (!tab5HomeRequestInstall(filename)) {
+        launcherConsolePrintln("ERR install request failed");
+        return;
+    }
+    launcherConsolePrintf("OK installing %s\n", path.c_str());
+}
+
+static void handleTab5AppCommand(const std::vector<String> &tokens) {
+    if (tokens.size() < 2) {
+        launcherConsolePrintln(
+            "ERR usage: tab5app <list|put <filename> <size>|del <filename>|install <filename>>"
+        );
+        return;
+    }
+    if (tokens[1].equalsIgnoreCase("list")) {
+        handleTab5AppListCommand();
+    } else if (tokens[1].equalsIgnoreCase("del") && tokens.size() >= 3) {
+        handleTab5AppDeleteCommand(tokens[2]);
+    } else if (tokens[1].equalsIgnoreCase("install") && tokens.size() >= 3) {
+        handleTab5AppInstallCommand(tokens[2]);
+    } else if (tokens[1].equalsIgnoreCase("put") && tokens.size() >= 4) {
+        handleTab5AppPutCommand(tokens[2], parseNumber(tokens[3]));
+    } else {
+        launcherConsolePrintln(
+            "ERR usage: tab5app <list|put <filename> <size>|del <filename>|install <filename>>"
+        );
+    }
+}
+#endif
+
 static void printHelp() {
     launcherConsolePrintln("Commands:");
     launcherConsolePrintln("  nav <NextPress|PrevPress|SelPress|EscPress>");
@@ -944,6 +1159,14 @@ static void printHelp() {
     launcherConsolePrintln("  sdio show");
     launcherConsolePrintln("  sdio set <clk> <cmd> <d0> <d1> <d2> <d3> <rst>");
     launcherConsolePrintln("  sdio reset");
+#endif
+#ifdef TAB5_LAUNCHER
+    launcherConsolePrintln("  pause");
+    launcherConsolePrintln("  status");
+    launcherConsolePrintln("  tab5app list");
+    launcherConsolePrintln("  tab5app put <filename> <size>");
+    launcherConsolePrintln("  tab5app del <filename>");
+    launcherConsolePrintln("  tab5app install <filename>");
 #endif
 }
 
@@ -994,6 +1217,14 @@ static void handleSerialCommand(const String &line) {
         printVersion();
     } else if (cmd.equalsIgnoreCase("whoami")) {
         printWhoami();
+#ifdef TAB5_LAUNCHER
+    } else if (cmd.equalsIgnoreCase("pause")) {
+        handleTab5PauseCommand();
+    } else if (cmd.equalsIgnoreCase("status")) {
+        handleTab5StatusCommand();
+    } else if (cmd.equalsIgnoreCase("tab5app")) {
+        handleTab5AppCommand(tokens);
+#endif
     } else {
         launcherConsolePrintln("ERR unknown command, type 'help' for command list");
     }

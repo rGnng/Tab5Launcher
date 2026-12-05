@@ -20,12 +20,13 @@ void launcherInputUnlock();
 
 namespace {
 constexpr uint16_t gray(unsigned v) { return ((v >> 3) << 11) | ((v >> 2) << 5) | (v >> 3); }
-constexpr uint16_t black = gray(0), panel = gray(21), rule = gray(52), text = gray(242);
-constexpr uint16_t muted = gray(170), accent = gray(218), off = gray(133);
-constexpr int left = 64, right = 1216, rowHeight = 107;
+constexpr uint16_t black = gray(0), panel = gray(24), panelHi = gray(48), text = gray(242);
+constexpr uint16_t muted = gray(168), accent = gray(224), off = gray(115), barBg = gray(44);
+constexpr int left = 12, right = 1268, contentW = right - left;
 constexpr int textHeight = 8 * tab5LauncherTextScale, glyphWidth = 6 * tab5LauncherTextScale;
 constexpr char settingsNamespace[] = "tab5ui";
 constexpr char defaultKey[] = "default_app";
+constexpr int defaultCountdownSeconds = 5;
 
 enum class Page { Home, Files, Review, Tools };
 enum class Action {
@@ -34,7 +35,6 @@ enum class Action {
     Back,
     File,
     Install,
-    Auto,
     Remove,
     Launch,
     Previous,
@@ -60,21 +60,30 @@ struct App {
     int slot;
     uint32_t size;
 };
+struct SdFileEntry {
+    String name;
+    size_t size;
+};
+
 std::atomic<bool> homeActive{false};
+std::atomic<bool> countdownFlag{false};
+std::atomic<bool> pauseRequested{false};
 std::atomic<uint32_t> touchEvent{0};
+
 Page page = Page::Home;
 std::vector<App> apps;
 std::vector<Button> buttons;
-std::vector<Option> files;
-String autoApp, directory = "/", image;
-uint32_t bootStart = 0, bootDuration = 5000;
+std::vector<SdFileEntry> files;
+String autoApp, image, lastNetText, pendingInstallPath;
+uint32_t bootStart = 0, bootDuration = defaultCountdownSeconds * 1000;
 uint32_t lastPoll = 0, lastSdPoll = 0;
 uint32_t systemBytes = 0, appBytes = 0, flashBytes = 0;
-int shownSeconds = 0, appPage = 0, filePage = 0, focus = -1;
+int shownSeconds = defaultCountdownSeconds, appPage = 0, filePage = 0, focus = -1;
 bool countdown = false, dirty = true;
 bool keyboard = false;
-constexpr int appPageSize = 3;
-constexpr int filePageSize = 4;
+
+constexpr int appPageSize = 5;
+constexpr int filePageSize = 7;
 
 void label(const String &value, int x, int y, uint16_t color, int width = 0) {
     tft->setTextFont(1);
@@ -88,20 +97,18 @@ void label(const String &value, int x, int y, uint16_t color, int width = 0) {
     tft->drawString(fitting, x, y, 1);
 }
 
-String mib(uint32_t bytes) { return String(double(bytes) / 1048576.0, 2) + " MiB"; }
+String mib(uint32_t bytes) { return String(double(bytes) / 1048576.0, 2) + "M"; }
 
-void box(Rect r, uint16_t fill, uint16_t edge = rule) {
-    tft->fillRect(r.x, r.y, r.w, r.h, fill);
-    tft->drawRect(r.x, r.y, r.w, r.h, edge);
-}
+void surface(Rect r, uint16_t fill) { tft->fillRect(r.x, r.y, r.w, r.h, fill); }
 
 void buttonFace(Rect r, const String &name, bool highlighted, bool selected, bool enabled = true) {
-    const uint16_t fill = highlighted ? accent : panel;
-    box(r, fill, selected ? text : rule);
-    if (selected) tft->drawRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, text);
+    const uint16_t fill = highlighted ? accent : selected ? panelHi : panel;
+    surface(r, fill);
+    if (selected && highlighted) tft->fillRect(r.x, r.y + r.h - 6, r.w, 6, black);
+    else if (selected) tft->fillRect(r.x, r.y + r.h - 6, r.w, 6, accent);
     tft->setTextFont(1);
     tft->setTextSize(tab5LauncherTextScale);
-    tft->setTextColor(highlighted ? black : enabled ? text : gray(94));
+    tft->setTextColor(highlighted ? black : enabled ? text : off);
     tft->drawCentreString(name, r.x + r.w / 2, r.y + (r.h - textHeight) / 2, 1);
 }
 
@@ -134,140 +141,163 @@ bool refreshApps() {
     return true;
 }
 
-void drawStatus() {
-    if (keyboard) {
-        tft->drawRect(915, 32, 45, 29, accent);
-        for (int y = 40; y <= 47; y += 7)
-            for (int x = 921; x <= 950; x += 6) tft->fillRect(x, y, 4, 3, accent);
-        tft->fillRect(928, 54, 19, 2, accent);
-    }
-    const auto color = sdcardMounted ? accent : off;
-    tft->fillRect(982, 28, 21, 39, color);
-    tft->fillTriangle(1003, 28, 1014, 39, 1003, 39, color);
-    tft->fillRect(1003, 39, 11, 28, color);
-    for (int x = 988; x < 1001; x += 5) tft->fillRect(x, 33, 2, 13, black);
-    if (!sdcardMounted) label("?", 1026, 33, off);
-}
-
 String launchText(const App &app) {
     return countdown && autoApp == app.data.label ? "Launch " + String(shownSeconds) : "Launch >";
 }
 
-void header() {
-    label("Tab5Launcher", left, 26, text);
-    tft->drawFastHLine(0, 94, 1280, rule);
-    drawStatus();
-    if (page == Page::Tools) button({1068, 10, 148, 73}, "Back", Action::Back);
-    else button({1068, 10, 148, 73}, "Tools", Action::Tools);
+void drawHeader() {
+    const String netText = tab5NetStatusText();
+    lastNetText = netText;
+
+    if (page == Page::Home) {
+        label("Tab5Launcher", left, 22, text);
+        label(netText, 332, 22, tab5NetConnected() ? accent : muted, 360);
+        if (keyboard) label("KB", 706, 22, accent);
+        label(sdcardMounted ? "SD" : "!SD", 772, 22, sdcardMounted ? accent : off);
+        button({868, 8, 192, 60}, "+ SD", Action::Sd, 0, false, sdcardMounted);
+        button({1072, 8, 196, 60}, "Tools", Action::Tools);
+    } else if (page == Page::Files) {
+        button({left, 8, 184, 60}, "< Back", Action::Back);
+        label(tab5AppDir, 212, 22, text, 260);
+        label(netText, 484, 22, tab5NetConnected() ? accent : muted, 560);
+        button({1072, 8, 196, 60}, "Tools", Action::Tools);
+    } else if (page == Page::Review) {
+        button({left, 8, 184, 60}, "< Back", Action::Back);
+        label("Install", 212, 22, text);
+        label(netText, 484, 22, tab5NetConnected() ? accent : muted, 560);
+        button({1072, 8, 196, 60}, "Tools", Action::Tools);
+    } else {
+        button({left, 8, 184, 60}, "< Back", Action::Back);
+        label("Tools", 212, 22, text);
+        label(netText, 484, 22, tab5NetConnected() ? accent : muted, 780);
+    }
 }
 
-void drawStorage(int y) {
-    box({left, y, right - left, 114}, panel);
-    label("Internal flash", left + 20, y + 12, text);
-    label(mib(flashBytes), right - 242, y + 12, muted, 224);
-    constexpr int length = 1108;
-    const int systemWidth = flashBytes ? (uint64_t(length) * systemBytes / flashBytes) : 0;
-    const int occupied = flashBytes ? (uint64_t(length) * appBytes / flashBytes) : 0;
-    tft->fillRect(left + 20, y + 56, length, 10, rule);
-    tft->fillRect(left + 20, y + 56, systemWidth, 10, off);
-    tft->fillRect(left + 20 + systemWidth, y + 56, occupied, 10, accent);
+void drawStorage(int x, int y, int w) {
+    surface({x, y, w, 92}, panel);
+    const int barX = x + 16;
+    const int barW = w - 32;
+    const int systemWidth = flashBytes ? (uint64_t(barW) * systemBytes / flashBytes) : 0;
+    const int occupied = flashBytes ? (uint64_t(barW) * appBytes / flashBytes) : 0;
+    tft->fillRect(barX, y + 16, barW, 14, barBg);
+    tft->fillRect(barX, y + 16, systemWidth, 14, off);
+    tft->fillRect(barX + systemWidth, y + 16, occupied, 14, accent);
     const uint32_t free = flashBytes >= systemBytes + appBytes ? flashBytes - systemBytes - appBytes : 0;
-    label("System " + mib(systemBytes), left + 20, y + 78, muted, 382);
-    label("Apps " + mib(appBytes), left + 406, y + 78, muted, 344);
-    label("Free " + mib(free), left + 758, y + 78, muted, 376);
+    const String info = "Sys " + mib(systemBytes) + "  App " + mib(appBytes) + "  Free " + mib(free);
+    label(info, barX, y + 46, muted, barW);
 }
 
 void drawHome() {
-    label("Installed apps", left, 144, text);
-    button({907, 114, 309, 84}, "+ Install SD", Action::Sd, 0, false, sdcardMounted);
     const int start = appPage * appPageSize;
     const int end = std::min(start + appPageSize, int(apps.size()));
     for (int i = start; i < end; ++i) {
         const auto &app = apps[i];
-        const int y = 214 + (i - start) * rowHeight;
+        const int y = 78 + (i - start) * 108;
         const bool active = app.data.label == autoApp;
-        box({left, y, right - left, 98}, panel);
-        label(app.data.name, 84, y + 15, text, 475);
-        label("Slot " + String(app.slot) + "  " + mib(app.size), 86, y + 58, muted, 470);
-        button({575, y + 8, 247, 82}, "Auto-boot", Action::Auto, i);
-        tft->fillRect(583, y + 46, 6, 6, active ? accent : off);
-        button({834, y + 8, 160, 82}, "Remove", Action::Remove, i);
-        button({1006, y + 8, 200, 82}, launchText(app), Action::Launch, i, active);
+        surface({left, y, contentW, 98}, panel);
+        label(app.data.name, left + 18, y + 14, text, 740);
+        String meta = "Slot " + String(app.slot) + "  " + mib(app.size);
+        if (active) meta += "  Default";
+        label(meta, left + 18, y + 56, muted, 740);
+        button({788, y + 8, 184, 82}, "Remove", Action::Remove, i);
+        button({984, y + 8, 272, 82}, launchText(app), Action::Launch, i, active);
     }
-    if (apps.empty()) label("No apps installed", 84, 254, muted);
+    if (apps.empty()) label("No apps installed", left + 18, 120, muted);
+
     if (apps.size() > appPageSize) {
-        if (appPage > 0) button({left, 551, 153, 76}, "Prev", Action::Previous);
-        if (end < int(apps.size())) button({right - 153, 551, 153, 76}, "Next", Action::Next);
+        if (appPage > 0) button({left, 620, 160, 92}, "Prev", Action::Previous);
+        drawStorage(184, 620, 912);
+        if (end < int(apps.size())) button({right - 160, 620, 160, 92}, "Next", Action::Next);
+    } else {
+        drawStorage(left, 620, contentW);
     }
-    if (end - start < appPageSize) drawStorage(226 + std::max(1, end - start) * rowHeight);
 }
 
 void drawFiles() {
-    button({left, 110, 164, 74}, "< Back", Action::Back);
-    label("Install from SD", left + 181, 126, text);
-    label(directory, left, 200, muted, 1140);
     const int start = filePage * filePageSize;
     const int end = std::min(start + filePageSize, int(files.size()));
     for (int i = start; i < end; ++i) {
-        const Rect r{left, 232 + (i - start) * 82, right - left, 74};
+        const Rect r{left, 78 + (i - start) * 80, contentW, 72};
         const bool selected = focus == int(buttons.size());
         buttons.push_back({r, Action::File, i});
-        box(r, panel, selected ? text : rule);
-        label(files[i].label, r.x + 20, r.y + 22, text, r.w - 60);
-        label(">", r.x + r.w - 43, r.y + 22, muted);
+        surface(r, selected ? panelHi : panel);
+        if (selected) tft->fillRect(r.x, r.y + r.h - 6, r.w, 6, accent);
+        label(files[i].name, r.x + 18, r.y + 20, text, 940);
+        label(mib(files[i].size), r.x + 972, r.y + 20, muted, 230);
+        label(">", r.x + r.w - 38, r.y + 20, muted);
     }
-    if (files.empty()) label("No firmware files in this folder", left, 246, muted, 1152);
-    if (filePage > 0) button({left, 564, 153, 78}, "Prev", Action::Previous);
-    if (end < int(files.size())) button({right - 153, 564, 153, 78}, "Next", Action::Next);
+    if (files.empty()) label("No .bin files in /tab5app", left + 18, 110, muted, contentW - 36);
+    if (filePage > 0) button({left, 642, 180, 68}, "Prev", Action::Previous);
+    if (end < int(files.size())) button({right - 180, 642, 180, 68}, "Next", Action::Next);
 }
 
 void drawReview() {
-    button({left, 110, 164, 74}, "< Back", Action::Back);
-    label("Review install", left + 181, 126, text);
-    box({left, 213, right - left, 198}, panel);
-    label(image.substring(image.lastIndexOf('/') + 1), left + 24, 238, text, 1090);
+    surface({left, 84, contentW, 232}, panel);
+    label(image.substring(image.lastIndexOf('/') + 1), left + 24, 110, text, contentW - 48);
+    label(image, left + 24, 174, muted, contentW - 48);
+    tab5SdLock();
     auto file = SDM.open(image);
-    label(file ? "File size " + mib(file.size()) : "SD file unavailable", left + 24, 310, muted);
     const bool available = bool(file);
+    const size_t sz = available ? file.size() : 0;
     if (available) file.close();
-    button({right - 245, 448, 245, 84}, "Install", Action::Install, 0, available, available);
+    tab5SdUnlock();
+    label(available ? "Size " + mib(sz) : "SD file unavailable", left + 24, 238, muted);
+    button({right - 280, 336, 280, 96}, "Install", Action::Install, 0, available, available);
 }
 
 void drawTools() {
-    label("Tools", left, 132, text);
-    button({left, 196, 566, 112}, "USB storage", Action::UsbStorage, 0, false, sdcardMounted);
-    button({650, 196, 566, 112}, "Network install", Action::NetworkInstall);
-    button({left, 324, 566, 112}, "Partitions", Action::Partitions);
-    button({650, 324, 566, 112}, "Settings", Action::Settings);
-    button({left, 452, 566, 112}, "Disable auto-boot", Action::DisableAuto, 0, false, !autoApp.isEmpty());
-    button({650, 452, 566, 112}, "Power off", Action::PowerOff);
+    constexpr int colW = 622;
+    constexpr int col2 = left + colW + 12;
+    constexpr int rowH = 196;
+    button({left, 84, colW, rowH}, "USB storage", Action::UsbStorage, 0, false, sdcardMounted);
+    button({col2, 84, colW, rowH}, "Network install", Action::NetworkInstall);
+    button({left, 292, colW, rowH}, "Partitions", Action::Partitions);
+    button({col2, 292, colW, rowH}, "Settings", Action::Settings);
+    button({left, 500, colW, rowH}, "Disable auto-boot", Action::DisableAuto, 0, false, !autoApp.isEmpty());
+    button({col2, 500, colW, rowH}, "Power off", Action::PowerOff);
 }
 
 void draw() {
     buttons.clear();
     tft->fillScreen(black);
-    header();
+    drawHeader();
     if (page == Page::Home) drawHome();
     else if (page == Page::Files) drawFiles();
     else if (page == Page::Tools) drawTools();
     else drawReview();
-    tft->drawFastHLine(0, 664, 1280, rule);
-    label(
-        countdown ? "Touch or press a key to cancel auto-boot" : "Touch or use arrows to navigate",
-        left,
-        682,
-        muted
-    );
     tft->display(false);
 }
 
 void readFiles() {
-    const bool previousOnlyBins = onlyBins, previousNoDotFiles = noDotFiles;
-    onlyBins = noDotFiles = true;
-    readFs(directory, files);
-    onlyBins = previousOnlyBins;
-    noDotFiles = previousNoDotFiles;
-    if (!files.empty() && files.back().label == "> Back") files.pop_back();
+    files.clear();
+    if (sdcardMounted) {
+        tab5SdLock();
+        if (tab5EnsureAppDir()) {
+            File dir = SDM.open(tab5AppDir);
+            if (dir && dir.isDirectory()) {
+                File f = dir.openNextFile();
+                while (f) {
+                    if (!f.isDirectory()) {
+                        String name = String(f.name());
+                        const int slash = name.lastIndexOf('/');
+                        if (slash >= 0) name = name.substring(slash + 1);
+                        String lower = name;
+                        lower.toLowerCase();
+                        if (!name.isEmpty() && !name.startsWith(".") && lower.endsWith(".bin")) {
+                            files.push_back({name, static_cast<size_t>(f.size())});
+                        }
+                    }
+                    f.close();
+                    f = dir.openNextFile();
+                }
+                dir.close();
+            }
+        }
+        tab5SdUnlock();
+    }
+    std::sort(files.begin(), files.end(), [](const SdFileEntry &a, const SdFileEntry &b) {
+        return a.name.compareTo(b.name) < 0;
+    });
     filePage = 0;
 }
 
@@ -279,11 +309,7 @@ void go(Page destination) {
 
 void back() {
     if (page == Page::Review) return go(Page::Files);
-    if (page != Page::Files || directory == "/") return go(Page::Home);
-    directory = directory.substring(0, directory.lastIndexOf('/'));
-    if (directory.isEmpty()) directory = "/";
-    readFiles();
-    go(Page::Files);
+    go(Page::Home);
 }
 
 void enteringLegacy() {
@@ -312,6 +338,11 @@ void runTool(void (*operation)()) {
     returningFromLegacy();
 }
 
+void setCountdownState(bool active) {
+    countdown = active;
+    countdownFlag.store(active);
+}
+
 void invoke(Button pressed) {
     switch (pressed.action) {
         case Action::Tools:
@@ -334,7 +365,6 @@ void invoke(Button pressed) {
         case Action::Settings: runTool(settings_menu); break;
         case Action::PowerOff: powerOff(); break;
         case Action::Sd:
-            directory = "/";
             readFiles();
             go(Page::Files);
             break;
@@ -349,41 +379,32 @@ void invoke(Button pressed) {
             else ++filePage;
             go(page);
             break;
-        case Action::File: {
-            const String name = files[pressed.value].label;
-            const bool folder = name.startsWith("/");
-            const String path = (directory == "/" ? "" : directory) + (folder ? name : "/" + name);
-            if (folder) {
-                directory = path;
-                readFiles();
-                go(Page::Files);
-            } else {
-                image = path;
-                go(Page::Review);
-            }
+        case Action::File:
+            image = String(tab5AppDir) + "/" + files[pressed.value].name;
+            go(Page::Review);
             break;
-        }
         case Action::Install:
             enteringLegacy();
+            tab5SdLock();
             updateFromSD(image);
+            tab5SdUnlock();
             refreshApps();
             returningFromLegacy();
             break;
-        case Action::Auto: {
-            const auto &app = apps[pressed.value].data;
-            if (lnvs::setString(settingsNamespace, defaultKey, app.label.c_str())) {
-                autoApp = app.label;
-                launcherConsolePrintf("Tab5Launcher auto-boot set to %s\n", autoApp.c_str());
-            } else displayError("Could not save auto-boot");
-            dirty = true;
-            break;
-        }
         case Action::Remove:
         case Action::Launch: {
-            const String label = apps[pressed.value].data.label;
+            const String appLabel = apps[pressed.value].data.label;
             enteringLegacy();
-            if (pressed.action == Action::Remove) launcherDeleteAppByLabel(label.c_str());
-            else launcherBootAppByLabel(label.c_str());
+            if (pressed.action == Action::Remove) {
+                launcherDeleteAppByLabel(appLabel.c_str());
+                if (autoApp == appLabel) {
+                    lnvs::setString(settingsNamespace, defaultKey, "");
+                    autoApp = "";
+                }
+            } else {
+                tab5HomeSetDefaultApp(appLabel.c_str());
+                launcherBootAppByLabel(appLabel.c_str());
+            }
             refreshApps();
             returningFromLegacy();
             break;
@@ -391,12 +412,11 @@ void invoke(Button pressed) {
     }
 }
 
-void cancelCountdown(bool touch) {
-    countdown = false;
+void cancelCountdown(const char *reason) {
+    if (!countdown) return;
+    setCountdownState(false);
     dirty = true;
-    launcherConsolePrintln(
-        touch ? "Tab5Launcher auto-boot canceled by touch" : "Tab5Launcher auto-boot canceled by key"
-    );
+    launcherConsolePrintf("Tab5Launcher auto-boot canceled (%s)\n", reason);
 }
 
 } // namespace
@@ -404,6 +424,26 @@ void cancelCountdown(bool touch) {
 bool tab5HomeActive() { return homeActive.load(); }
 
 void tab5HomeTouch(uint16_t x, uint16_t y) { touchEvent.store(0x80000000u | (uint32_t(y) << 16) | x); }
+
+void tab5HomePauseBoot() { pauseRequested.store(true); }
+
+bool tab5HomeCountdownActive() { return countdownFlag.load(); }
+
+String tab5HomeDefaultApp() { return lnvs::getString(settingsNamespace, defaultKey, 15); }
+
+void tab5HomeSetDefaultApp(const char *label) {
+    if (!label) return;
+    if (lnvs::setString(settingsNamespace, defaultKey, label)) { autoApp = String(label); }
+}
+
+bool tab5HomeRequestInstall(const String &filename) {
+    if (!tab5ValidAppFilename(filename)) return false;
+    tab5HomePauseBoot();
+    launcherInputLock();
+    pendingInstallPath = String(tab5AppDir) + "/" + filename;
+    launcherInputUnlock();
+    return true;
+}
 
 void tab5HomeBegin() {
     if (dimmerSet == 20) dimmerSet = 0; // The old default was not a selectable timeout.
@@ -415,13 +455,14 @@ void tab5HomeBegin() {
     autoApp = lnvs::getString(settingsNamespace, defaultKey, 15);
     auto active =
         std::find_if(apps.begin(), apps.end(), [](const App &app) { return app.data.label == autoApp; });
-    countdown = active != apps.end();
-    shownSeconds = std::min<int>(4, bootTimer) + 1;
-    bootDuration = shownSeconds * 1000;
+    setCountdownState(active != apps.end());
+    shownSeconds = defaultCountdownSeconds;
+    bootDuration = defaultCountdownSeconds * 1000;
     if (countdown) {
         appPage = std::distance(apps.begin(), active) / appPageSize;
         launcherConsolePrintf("Tab5Launcher auto-boot in %d seconds: %s\n", shownSeconds, autoApp.c_str());
     }
+    tab5NetStart();
     homeActive.store(true);
     draw();
     dirty = false;
@@ -430,6 +471,26 @@ void tab5HomeBegin() {
 }
 
 void tab5HomeLoop() {
+    if (pauseRequested.exchange(false)) cancelCountdown("serial/http");
+
+    String installNow;
+    launcherInputLock();
+    if (!pendingInstallPath.isEmpty()) {
+        installNow = pendingInstallPath;
+        pendingInstallPath = "";
+    }
+    launcherInputUnlock();
+    if (!installNow.isEmpty()) {
+        cancelCountdown("install");
+        enteringLegacy();
+        tab5SdLock();
+        updateFromSD(installNow);
+        tab5SdUnlock();
+        refreshApps();
+        returningFromLegacy();
+        return;
+    }
+
     launcherInputLock();
     const bool input = AnyKeyPress || SelPress || EscPress || NextPress || PrevPress || UpPress || DownPress;
     const bool select = SelPress, escape = EscPress;
@@ -439,7 +500,7 @@ void tab5HomeLoop() {
     const uint32_t touch = touchEvent.exchange(0);
 
     const bool canceling = countdown && (input || touch);
-    if (canceling) cancelCountdown(touch != 0);
+    if (canceling) cancelCountdown(touch ? "touch" : "key");
     if (touch) {
         const int x = touch & 0xffff, y = (touch >> 16) & 0x7fff;
         auto found =
@@ -457,7 +518,7 @@ void tab5HomeLoop() {
     if (countdown) {
         const uint32_t elapsed = now - bootStart;
         if (elapsed >= bootDuration) {
-            countdown = false;
+            setCountdownState(false);
             enteringLegacy();
             launcherBootAppByLabel(autoApp.c_str());
             returningFromLegacy();
@@ -482,10 +543,13 @@ void tab5HomeLoop() {
             keyboard = kb;
             dirty = true;
         }
+        const String netText = tab5NetStatusText();
+        if (netText != lastNetText) dirty = true;
     }
     if (!countdown && now - lastSdPoll >= 2500) {
         lastSdPoll = now;
         const bool wasMounted = sdcardMounted;
+        tab5SdLock();
         if (wasMounted) {
             uint8_t sector[512];
             if (!SDM.readRAW(sector, 0)) {
@@ -494,7 +558,9 @@ void tab5HomeLoop() {
                 if (page == Page::Files || page == Page::Review) go(Page::Home);
             }
         } else setupSdCard();
+        tab5SdUnlock();
         if (sdcardMounted != wasMounted) {
+            if (sdcardMounted) tab5NetSyncWifiFromSd();
             focus = -1;
             dirty = true;
         }

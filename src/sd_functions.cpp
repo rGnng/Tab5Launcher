@@ -13,6 +13,9 @@
 #include "settings.h"
 #include "utils.h"
 #include <algorithm>
+#if defined(TAB5_LAUNCHER) && defined(SDM_SD)
+#include <diskio_impl.h>
+#endif
 #include <esp_app_format.h>
 #include <esp_image_format.h>
 #include <esp_partition.h>
@@ -29,6 +32,26 @@ static inline void pauseSdInstallInput() {
 static inline void resumeSdInstallInput() {
     if (xHandle != nullptr) vTaskResume(xHandle);
 }
+
+#if defined(TAB5_LAUNCHER) && defined(SDM_SD)
+extern DSTATUS ff_sd_initialize(uint8_t pdrv);
+extern DSTATUS ff_sd_status(uint8_t pdrv);
+extern DRESULT ff_sd_read(uint8_t pdrv, uint8_t *buffer, DWORD sector, UINT count);
+extern DRESULT ff_sd_write(uint8_t pdrv, const uint8_t *buffer, DWORD sector, UINT count);
+extern DRESULT ff_sd_ioctl(uint8_t pdrv, uint8_t cmd, void *buff);
+
+struct Tab5SdDrive : fs::SDFS {
+    static uint8_t pdrv() { return static_cast<Tab5SdDrive &>(SDM)._pdrv; }
+};
+
+static DRESULT tab5_ff_sd_read(uint8_t pdrv, uint8_t *buffer, DWORD sector, UINT count) {
+    for (UINT i = 0; i < count; ++i) {
+        DRESULT res = ff_sd_read(pdrv, buffer + i * 512, sector + i, 1);
+        if (res != RES_OK) return res;
+    }
+    return RES_OK;
+}
+#endif
 
 bool setupSdCard() {
 #if defined(DISABLE_SDCARD_ICON)
@@ -74,6 +97,16 @@ bool setupSdCard() {
         sdcardMounted = false;
         return false;
     } else {
+#if defined(TAB5_LAUNCHER) && defined(SDM_SD)
+        static const ff_diskio_impl_t tab5_sd_impl = {
+            .init = &ff_sd_initialize,
+            .status = &ff_sd_status,
+            .read = &tab5_ff_sd_read,
+            .write = &ff_sd_write,
+            .ioctl = &ff_sd_ioctl,
+        };
+        ff_diskio_register(Tab5SdDrive::pdrv(), &tab5_sd_impl);
+#endif
         launcherConsolePrintln("SDCARD mounted successfully");
         sdcardMounted = true;
         return true;
@@ -466,13 +499,26 @@ RESTART:
 static String installedAppNameFromPath(const String &path) { return launcherInstallAppDisplayName(path); }
 
 static bool flashRawFromSd(
-    File &file, uint32_t sourceOffset, size_t imageSize, const LauncherPartitionEntry &target, bool appImage
+    File &file, const String &path, uint32_t sourceOffset, size_t imageSize,
+    const LauncherPartitionEntry &target, bool appImage
 ) {
     if (!file.seek(sourceOffset)) {
         launcherConsolePrintf(
-            "flashRawFromSd: initial seek to 0x%08X failed, retrying\n", (unsigned)sourceOffset
+            "flashRawFromSd: initial seek to 0x%08X failed (pos=%u size=%u errno=%d), reopening %s\n",
+            (unsigned)sourceOffset,
+            (unsigned)file.position(),
+            (unsigned)file.size(),
+            errno,
+            path.c_str()
         );
-        return false;
+        file.close();
+        file = SDM.open(path, FILE_READ);
+        if (!file || (sourceOffset != 0 && !file.seek(sourceOffset))) {
+            launcherConsolePrintf(
+                "flashRawFromSd: reopen/seek failed (open=%d errno=%d)\n", (int)bool(file), errno
+            );
+            return false;
+        }
     }
     progressHandler(0, imageSize);
     if (!launcherRawUpdateBegin(target.offset, target.size, imageSize, appImage)) {
@@ -693,7 +739,7 @@ static bool installFromSdDynamic(
     pauseSdInstallInput();
     bool success = false;
     prog_handler = 0;
-    if (!flashRawFromSd(file, appOffset, appSize, appEntry, true)) {
+    if (!flashRawFromSd(file, path, appOffset, appSize, appEntry, true)) {
         displayError(String("APP: ") + launcherUpdateLastErrorName());
         goto DONE;
     }
@@ -714,7 +760,7 @@ static bool installFromSdDynamic(
         displayRedStripe(String("Installing ") + typeStr);
         prog_handler = 1;
         const uint32_t copySize = dp.copySize > dp.entry.size ? dp.entry.size : dp.copySize;
-        if (!flashRawFromSd(file, dp.sourceOffset, copySize, dp.entry, false)) {
+        if (!flashRawFromSd(file, path, dp.sourceOffset, copySize, dp.entry, false)) {
             displayError(String(typeStr) + ": " + launcherUpdateLastErrorName());
             goto DONE;
         }

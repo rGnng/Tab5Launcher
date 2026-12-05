@@ -43,7 +43,7 @@ String generateAppNum(const String &sdFilepath) {
 }
 
 static bool readBackupDoc(JsonDocument &doc) {
-    if (!setupSdCard()) return false;
+    if (!sdcardMounted && !setupSdCard()) return false;
     File f = SDM.open(BACKUP_DATA_PATH, FILE_READ);
     if (!f) return true; // file not yet created — doc stays empty/null, that's OK
     DeserializationError err = deserializeJson(doc, f);
@@ -52,7 +52,7 @@ static bool readBackupDoc(JsonDocument &doc) {
 }
 
 static bool writeBackupDoc(const JsonDocument &doc) {
-    if (!setupSdCard()) return false;
+    if (!sdcardMounted && !setupSdCard()) return false;
     SDM.mkdir("/bkp");
     File f = SDM.open(BACKUP_DATA_PATH, FILE_WRITE);
     if (!f) return false;
@@ -388,7 +388,7 @@ bool backupAllPartitionsForApp(const String &appNum) {
 
 bool hasRestorableBackup(const BackupInstallInfo &info) {
     if (info.partitions.empty()) return false;
-    if (!setupSdCard()) return false;
+    if (!sdcardMounted && !setupSdCard()) return false;
     for (const BackupPartitionInfo &part : info.partitions) {
         if (!part.lastBackupPath.isEmpty() && SDM.exists(part.lastBackupPath)) return true;
     }

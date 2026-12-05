@@ -8,6 +8,114 @@ Application launcher for M5Stack, Lilygo, SeeedStudio, Waveshare, CYD, Marauder,
 
 Join our [Discord community](https://discord.gg/BE9by2a2FF)
 
+## Tab5Launcher Customizations & Agent File Transfer Guide
+
+The `m5stack-tab5` (`tab5-ui`) build includes the following customizations:
+
+- **Borderless Full-Screen UI (1280×720)**: Maximizes usable screen area (`12px` outer margins), removes horizontal rules, footer strip, and card/button borders, shows 5 installed apps per page and 7 SD `.bin` files per page, and places WiFi IP/status and SD status in the compact top bar.
+- **Immediate WiFi Auto-Connect (`/wifi.txt` → NVS)**: On startup (and whenever an SD card is inserted), Tab5Launcher reads `/wifi.txt` from the SD card root. If valid credentials are present and differ from NVS (`tab5ui` / `wifi_ssid`, `wifi_pwd`), they are saved to NVS; if `/wifi.txt` is missing or unchanged, the existing NVS credentials are kept. WiFi connects automatically in the background without blocking the UI.
+  - Supported `/wifi.txt` formats:
+    ```text
+    MyWiFiSSID
+    MyWiFiPassword
+    ```
+    or key-value format:
+    ```text
+    ssid=MyWiFiSSID
+    password=MyWiFiPassword
+    ```
+- **Last-Launched App Auto-Boot (5s Countdown)**: Whichever app was last launched (or freshly installed) is automatically saved as the default boot app (`tab5ui` / `default_app`) and auto-boots after a 5-second countdown unless canceled by touch, keyboard, serial `pause`, or HTTP `POST /pause`.
+- **SD Install Directory (`/tab5app` Only)**: The SD card installer strictly lists `.bin` files directly inside `/tab5app` and ignores all other folders and files.
+
+### Network File Manager (HTTP Port 80)
+
+Once WiFi connects, Tab5Launcher prints its IP to Serial (`Tab5Launcher HTTP :80 ready: http://<ip>/`) and shows it in the top bar.
+
+- **Web UI**: Open `http://<ip>/` in a browser to upload, download, and delete files in `/tab5app`.
+- **Agent / CLI HTTP Endpoints**:
+  - `GET /status` — Returns JSON `{"ip":"...","sd":true,"countdown":false,"default_app":"...","app_dir":"/tab5app"}`
+  - `POST /pause` — Pauses/cancels the 5-second auto-boot countdown
+  - `GET /api/files` — Lists `/tab5app` files as JSON `[{"name":"app.bin","size":123456}]`
+  - `PUT /files/<filename>` (or `POST /upload?name=<filename>`) — Uploads raw binary body directly to `/tab5app/<filename>` (auto-pauses boot, creates `/tab5app` if missing)
+  - `GET /files/<filename>` (or `GET /download?name=<filename>`) — Downloads `/tab5app/<filename>`
+  - `DELETE /files/<filename>` (or `POST /delete?name=<filename>`) — Deletes `/tab5app/<filename>`
+  - `POST /install?name=<filename>` — Installs `/tab5app/<filename>` from SD and reboots into it (also sets it as default boot app)
+
+Example `curl` commands:
+```bash
+# Check status & pause auto-boot
+curl -s http://<ip>/status
+curl -s -X POST http://<ip>/pause
+
+# List /tab5app
+curl -s http://<ip>/api/files
+
+# Upload firmware to /tab5app/myapp.bin
+curl -s -H "Expect:" -T myapp.bin http://<ip>/files/myapp.bin
+
+# Download /tab5app/myapp.bin
+curl -s -O http://<ip>/files/myapp.bin
+
+# Delete /tab5app/myapp.bin
+curl -s -X DELETE http://<ip>/files/myapp.bin
+
+# Install /tab5app/myapp.bin and reboot into it
+curl -s -X POST "http://<ip>/install?name=myapp.bin"
+```
+
+### Serial Console Protocol (115200 baud)
+
+Connect to the Tab5 USB-CDC serial port at `115200` baud (line-terminated with `\n`):
+
+| Command | Response / Behavior |
+|---|---|
+| `pause` | Immediately cancels the 5-second auto-boot countdown (`OK boot paused`) |
+| `status` | Prints `OK countdown=<0\|1> sd=<0\|1> wifi=<0\|1> ip=<ip\|none> default_app=<label\|none> app_dir=/tab5app` |
+| `tab5app list` | Prints `FILE <name> <size>` for each file in `/tab5app`, terminated by `OK` |
+| `tab5app del <filename>` | Deletes `/tab5app/<filename>` (`OK deleted <filename>` or `ERR ...`) |
+| `tab5app put <filename> <size>` | Auto-pauses boot and streams `<size>` raw bytes to `/tab5app/<filename>` using 2048-byte chunk-and-ACK |
+| `tab5app install <filename>` | Auto-pauses boot, installs `/tab5app/<filename>` into a dynamic OTA slot, sets it as default boot app, and reboots into it (`OK installing /tab5app/<filename>`) |
+
+**Serial upload handshake (`tab5app put <filename> <size>`):**
+1. Host sends `pause\n` (optional; `tab5app put` also auto-pauses) and waits for `OK boot paused`.
+2. Host sends `tab5app put <filename> <size>\n`.
+3. Device replies `READY <size>\n`.
+4. Host sends raw bytes in chunks of up to `2048` bytes; after each chunk, wait for `ACK <written>/<size>\n` before sending the next chunk.
+5. After the final byte is written, device replies `OK /tab5app/<filename> <size>\n` (or `ERR <reason>\n`).
+
+Example Python script for agents:
+```python
+import os, serial
+
+def upload_tab5app(port: str, local_path: str, remote_name: str | None = None):
+    data = open(local_path, "rb").read()
+    name = remote_name or os.path.basename(local_path)
+    with serial.Serial(port, 115200, timeout=5) as ser:
+        ser.write(b"pause\n")
+        ser.write(f"tab5app put {name} {len(data)}\n".encode())
+        while True:
+            line = ser.readline().decode(errors="ignore").strip()
+            if line.startswith("READY "):
+                break
+            if line.startswith("ERR "):
+                raise RuntimeError(line)
+        for offset in range(0, len(data), 2048):
+            ser.write(data[offset:offset + 2048])
+            ser.flush()
+            while True:
+                line = ser.readline().decode(errors="ignore").strip()
+                if line.startswith("ACK "):
+                    break
+                if line.startswith("ERR "):
+                    raise RuntimeError(line)
+        while True:
+            line = ser.readline().decode(errors="ignore").strip()
+            if line.startswith("OK "):
+                return line
+            if line.startswith("ERR "):
+                raise RuntimeError(line)
+```
+
 ## How to Install
 * Use the Flasher: [Launcher Flasher](https://bmorcelli.github.io/Launcher/).
 * Use M5Burner, or
